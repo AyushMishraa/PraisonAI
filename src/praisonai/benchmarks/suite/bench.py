@@ -20,6 +20,7 @@ tools (pyperf, pip-audit, tiktoken, psutil) live in a separate tools venv.
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
 import datetime as dt
 import gzip
@@ -95,6 +96,24 @@ def run(cmd, *, env=None, timeout=1800, cwd=None, check=True, capture=True) -> s
         raise RuntimeError(f"command failed ({r.returncode}): {' '.join(map(str, cmd))}\n"
                            f"{(r.stderr or '')[-3000:]}")
     return r
+
+
+def run_worker(cmd, *, env, timeout, cwd, out: Path, who: str = "worker") -> dict:
+    """Run one workload process; a crash or a timeout becomes an error result, not an abort of the suite."""
+    out.unlink(missing_ok=True)
+    t = time.perf_counter()
+    try:
+        r = run(cmd, env=env, timeout=timeout, check=False, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return {"status": "error", "error": f"{who} timed out after {timeout} s"}
+    wall = time.perf_counter() - t
+    if not out.exists():
+        return {"status": "error", "error": f"{who} exited {r.returncode} without output",
+                "stderr": (r.stderr or "")[-1500:]}
+    res = json.loads(out.read_text())
+    res["process_wall_s"] = wall
+    out.unlink()
+    return res
 
 
 def timed(cmd, **kw) -> float:
@@ -237,12 +256,14 @@ class Mock:
             args += ["--upstream", live_upstream]
         self.proc = subprocess.Popen([str(a) for a in args], stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        atexit.register(self.close)  # also stopped when the suite aborts with an exception
         for _ in range(100):
             try:
                 http_json(self.root + "/stats", timeout=2)
                 return
             except Exception:
                 time.sleep(0.05)
+        self.close()
         raise RuntimeError("mock server did not start")
 
     @property
@@ -260,9 +281,13 @@ class Mock:
         http_json(self.root + "/reset", "POST")
 
     def close(self) -> None:
+        if self.proc.poll() is not None:
+            return
         self.proc.terminate()
-        with contextlib.suppress(Exception):
+        try:
             self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
 
 
 # ------------------------------------------------------------ python target
@@ -488,17 +513,8 @@ class PythonTarget:
                "--base-url", self.mock.base_url, "--out", out, "--log", self.dir / f"log-{workload}.txt"]
         for k, v in params.items():
             cmd += ["--param", f"{k}={v}"]
-        t = time.perf_counter()
-        r = run(cmd, env=env_with({"BENCH_LIVE": "1"} if self.live else None, proxy_port=self.mock.port),
-                timeout=timeout, check=False, cwd=cwd or self.cwd)
-        wall = time.perf_counter() - t
-        if not out.exists():
-            return {"status": "error", "error": f"worker exited {r.returncode} without output",
-                    "stderr": (r.stderr or "")[-1500:]}
-        res = json.loads(out.read_text())
-        res["process_wall_s"] = wall
-        out.unlink()
-        return res
+        return run_worker(cmd, env=env_with({"BENCH_LIVE": "1"} if self.live else None, proxy_port=self.mock.port),
+                          timeout=timeout, cwd=cwd or self.cwd, out=out)
 
     def wants(self, workload: str) -> bool:
         return workload in self.spec.get("workloads", WORKLOAD_ORDER)
@@ -565,16 +581,8 @@ class NodeTarget(PythonTarget):
                "--log", self.dir / f"log-{workload}.txt"]
         for k, v in params.items():
             cmd += ["--param", f"{k}={v}"]
-        t = time.perf_counter()
-        r = run(cmd, env=self.env(), timeout=timeout, check=False, cwd=cwd or self.cwd)  # npm targets never run live
-        wall = time.perf_counter() - t
-        if not out.exists():
-            return {"status": "error", "error": f"node worker exited {r.returncode} without output",
-                    "stderr": (r.stderr or "")[-1500:]}
-        res = json.loads(out.read_text())
-        res["process_wall_s"] = wall
-        out.unlink()
-        return res
+        # npm targets never run live
+        return run_worker(cmd, env=self.env(), timeout=timeout, cwd=cwd or self.cwd, out=out, who="node worker")
 
     def wants(self, workload: str) -> bool:
         return workload in self.spec.get("workloads", WORKLOAD_ORDER)
@@ -1059,7 +1067,11 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
             "success_rate": sum(r["success"] for r in runs) / max(1, sum(r["tasks"] for r in runs)),
             "peak_rss_mib": max((r.get("peak_rss_kernel_mib") or 0) for r in runs),
             "peak_rss_sampled_incl_children_mib": max(r["peak_rss_sampled_mib"] for r in runs),
-            "memory_after_warmup": runs[0]["memory_after_warmup"],
+            # median per field over all rounds, like the compare samples
+            "memory_after_warmup": {k: statistics.median(r["memory_after_warmup"][k] for r in runs
+                                                         if r["memory_after_warmup"].get(k) is not None)
+                                    for k in ("uss_mib", "rss_mib", "pss_mib")
+                                    if any(r["memory_after_warmup"].get(k) is not None for r in runs)},
             "processes": len(runs),
             "mode": getattr_modes(t).get(wl, "native"),
         }
@@ -1091,6 +1103,9 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
           observed={k: v.get("requests_per_successful_task") for k, v in per.items()},
           success_rate={k: v.get("success_rate") for k, v in per.items()},
           retries="the mock never fails, so retries are 0 by construction; the live suite records them")
+        if "requests_per_successful_task" in per.get("tool", {}):
+            M("x_api_calls_per_tool_task", per["tool"]["requests_per_successful_task"],
+              unit="requests per successful tool task", expected=2)
     else:
         for k in ("m10_execution_overhead_ms", "m11_cpu_seconds_per_task", "m04_runtime_memory_mib",
                   "m12_peak_memory_mib", "m16_api_calls_per_task"):
@@ -1139,6 +1154,8 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
                          "requests": len(mine["tokens"]), "method": mine["method"]}
         M("m15_token_overhead_tokens", out["single"]["overhead_tokens"], unit="input tokens per task vs direct SDK",
           detail=out, output_tokens="fixed by the mock; measured only in the live suite")
+        M("x_token_overhead_tool_tokens", out["tool"]["overhead_tokens"], unit="input tokens per tool task vs direct SDK",
+          method=out["tool"]["method"])
         t.result["captured_first_request"] = tok[0]["single"]["requests"][:1]
         proj = _ok_runs(t, "tokens_project_dir")
         if proj:

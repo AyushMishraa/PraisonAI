@@ -257,7 +257,8 @@ async function main() {
   Object.assign(res, { workload: a.workload, node: process.version, workload_wall_s: (now() - t0) / 1e3,
                        modules_at_start: MODULES_AT_START });
   fs.writeFileSync(a.out, JSON.stringify(res));
-  process.exit(0);
+  // Non-zero on error so an externally timed run (pyperf cold start) fails instead of timing an error.
+  process.exit(res.status === 'error' ? 1 : 0);
 }
 
 main();

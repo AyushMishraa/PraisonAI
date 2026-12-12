@@ -33,6 +33,8 @@ METRICS = [
 EXTRAS = [
     ("x_first_task_cold_ms", "Process start to first completed task (added)", "ms"),
     ("x_import_pkg_ms", "Import time of the bare top-level package", "ms"),
+    ("x_token_overhead_tool_tokens", "Token overhead, tool task", "tokens/task"),
+    ("x_api_calls_per_tool_task", "API calls per successful tool task", "calls"),
     ("x_token_overhead_in_project_dir", "Token overhead when run from a folder with AGENTS.md", "tokens/task"),
     ("x_total_download_bytes", "Total download incl. dependencies", "MB"),
     ("x_source_archive_bytes", "Source archive size", "MB"),
@@ -238,10 +240,13 @@ def _samples(fw: dict, key: str):
         # Same measurements as the headline value: for each process round, the
         # max over the four task workloads of the kernel peak and the sampled
         # peak including child processes.
-        per = [[max(r.get("peak_rss_kernel_mib") or 0, r.get("peak_rss_sampled_mib") or 0) for r in okr(w)]
+        # Failed rounds stay as placeholders so round i of each workload lines up.
+        per = [[max(r.get("peak_rss_kernel_mib") or 0, r.get("peak_rss_sampled_mib") or 0)
+                if r.get("status") == "ok" else None for r in wl.get(w, [])]
                for w in ("single", "tool", "multistep", "multiagent") if okr(w)]
         from itertools import zip_longest
-        xs = [max(v for v in col if v is not None) for col in zip_longest(*per)] if per else []
+        cols = [[v for v in col if v is not None] for col in zip_longest(*per)]
+        xs = [max(col) for col in cols if col]
         return (xs, 0) if xs else (None, 0)
     if key in ("m07_install_time_uncached_s", "m07_install_time_cached_s", "x_install_time_uv_uncached_s"):
         xs = (m.get("runs") or {}).get("samples")
@@ -383,6 +388,10 @@ for _row in METRICS:
     COMPARED.append(_row)
     if _row[0] == "m05_agent_init_ms":
         COMPARED.append(("x_first_task_cold_ms", "+", "First task after process start", "ms", True, False))
+    if _row[0] == "m15_token_overhead_tokens":
+        COMPARED.append(("x_token_overhead_tool_tokens", 15, "Framework token overhead, tool task", "tokens/task", True, True))
+    if _row[0] == "m16_api_calls_per_task":
+        COMPARED.append(("x_api_calls_per_tool_task", 16, "API calls per successful tool task", "calls", True, True))
 COMPARED.append(("x_install_time_uv_uncached_s", "+", "Installation time, uncached (uv)", "s", True, False))
 
 TASK_WORKLOADS = ("first_task", "init", "single", "tool", "multistep", "multiagent", "history", "concurrent", "soak",
@@ -402,9 +411,10 @@ def health(b: dict, c: dict) -> list[tuple[str, str, str, str]]:
     for name in TASK_WORKLOADS:
         if okn(wb, name) and not okn(wc, name):
             out.append(("", f"Workload `{name}` no longer runs", f"{okn(wb, name)} ok", "0 ok"))
-        elif okn(wb, name) and not badn(wb, name) and badn(wc, name):
-            # Failed rounds are left out of the derived metrics, so flag them here.
-            out.append(("", f"Workload `{name}` has failed rounds", f"{okn(wb, name)} ok, 0 failed",
+        elif okn(wb, name) and badn(wc, name) and (
+                badn(wc, name) / (okn(wc, name) + badn(wc, name)) > badn(wb, name) / (okn(wb, name) + badn(wb, name))):
+            # Failed rounds are left out of the derived metrics, so flag a higher failure share here.
+            out.append(("", f"Workload `{name}` has more failed rounds", f"{okn(wb, name)} ok, {badn(wb, name)} failed",
                         f"{okn(wc, name)} ok, {badn(wc, name)} failed"))
     sb = ((b.get("metrics") or {}).get("m16_api_calls_per_task") or {}).get("success_rate") or {}
     sc = ((c.get("metrics") or {}).get("m16_api_calls_per_task") or {}).get("success_rate") or {}
