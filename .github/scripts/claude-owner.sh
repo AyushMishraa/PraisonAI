@@ -27,6 +27,8 @@ daily_usage() {
 
   # A green workflow can skip Claude entirely. Filter out forks and check
   # actual step execution only while these runs could still exhaust the cap.
+  # GitHub caps a filtered workflow search at 1,000 rows even with pagination.
+  filter='if .total_count >= 1000 then error("Incomplete Claude review history") else . end | '"$filter"
   ids=$(gh api --paginate "$url" --jq "$filter | select(.head_repository.full_name == \"$repo\") | [.id, .status] | @tsv" |
     sort -u -k1,1) || return 1
   remaining=$(grep -c . <<< "$ids" || true)

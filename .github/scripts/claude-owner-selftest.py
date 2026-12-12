@@ -477,6 +477,15 @@ class OwnerClaudeTest(unittest.TestCase):
         self.assertIn("limit reached", check(id=43))
         self.assertNotIn("limit reached", check(id=43, status="completed", conclusion="failure"))
 
+    def test_review_quota_skips_when_filtered_history_is_saturated(self):
+        result = self.run_handler(
+            "review-pr", "prepare", GITHUB_EVENT_NAME="pull_request",
+            GH_RUNS=json.dumps({"total_count": 1050, "workflow_runs": []}),
+        )
+        self.assertIn("Could not verify", result.stdout)
+        self.assertIn("skip=true", (self.root / "output").read_text())
+        self.assertEqual(len(self.calls()), 1)
+
     def test_review_quota_default_and_lookup_failure(self):
         self.assertIn("vars.CLAUDE_MAX_DAILY_PR_REVIEWS || '50'", WORKFLOW.read_text())
         ids = [str(3000 + i) for i in range(50)]
