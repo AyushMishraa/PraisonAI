@@ -56,7 +56,15 @@ def test_non_interactive_loop_verdict_denies_without_prompting(agent, monkeypatc
 @pytest.mark.asyncio
 async def test_async_non_interactive_loop_verdict_denies_without_prompting(agent, monkeypatch):
     _no_terminal(monkeypatch)
+    prompted = threading.Event()
+
+    async def ask(self, request):
+        prompted.set()
+        return ApprovalDecision(approved=False, reason="spy")
+
+    monkeypatch.setattr("praisonaiagents.approval.backends.ConsoleBackend.request_approval", ask)
     assert await agent._doom_loop_approved_async("get_weather", {"city": "Paris"}, _critical_verdict()) is False
+    assert not prompted.is_set()
 
 
 def test_interactive_session_still_prompts(agent, monkeypatch, console):
