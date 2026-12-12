@@ -4457,7 +4457,12 @@ Summary:"""
                 
                 # Clear context between iterations if enabled
                 if effective_clear_context:
+                    # One run, so a tool loop that spans iterations must still
+                    # be caught: keep the loop window clear_history() resets.
+                    loop_window = list(self._loop_detector_history or [])
                     self.clear_history()
+                    if loop_window and self._loop_detector_history is not None:
+                        self._loop_detector_history[:] = loop_window
                 
                 # No-tool-call termination: if model makes no tool calls for 2+
                 # consecutive turns, treat as completion signal.
