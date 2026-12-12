@@ -109,3 +109,11 @@ def test_tool_rows_fall_back_to_older_results_files():
                                    threshold=10.0)
     assert flagged
     assert "| Framework token overhead, tool task | 400 | 500 |" in text
+
+
+def test_estimated_tool_tokens_are_marked():
+    report = _load("report")
+    fw = {"metrics": {"x_token_overhead_tool_tokens": {"value": 500, "method": "estimate: characters / 4"}}}
+    assert report._cell(fw, "x_token_overhead_tool_tokens", "tokens/task").endswith("(est.)")
+    fw["metrics"]["x_token_overhead_tool_tokens"]["method"] = "tiktoken o200k_base"
+    assert not report._cell(fw, "x_token_overhead_tool_tokens", "tokens/task").endswith("(est.)")
