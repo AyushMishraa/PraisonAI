@@ -5553,7 +5553,7 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
                         tools,
                         memory_prefetch_context=memory_prefetch_context,
                     )
-                    # C1 - per-call seed forwarding (async path)  
+                    # C1 - per-call seed forwarding (async path)
                     llm_kwargs = {
                         'prompt': llm_prompt,
                         'system_prompt': _custom_system_prompt,
@@ -5601,6 +5601,20 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
                     # injected between tool iterations of an in-flight run
                     if hasattr(self, '_drain_steering_messages') and getattr(self, '_message_steering', None) is not None:
                         llm_kwargs['steering_drain'] = self._drain_steering_messages
+
+                    if self.context_manager:
+                        # Budget the actual request, then split off the possibly
+                        # shortened prompt before the backend appends it again.
+                        request = self._custom_llm_hook_messages(llm_kwargs)
+                        history, _ = await asyncio.to_thread(
+                            self._apply_context_management,
+                            request[1:] if _custom_system_prompt else request,
+                            _custom_system_prompt, tools,
+                        )
+                        if history and history[-1].get("role") == "user":
+                            llm_kwargs["prompt"] = history[-1]["content"]
+                            history = history[:-1]
+                        llm_kwargs["chat_history"] = history
 
                     response_text = await self._custom_llm_get_response_async(llm_kwargs)
 
@@ -5711,6 +5725,10 @@ Output MUST be JSON with 'reflection' and 'satisfactory'.
             # --- Context compaction (async standard OpenAI path) ---
             from ..hooks import HookEvent as _HE2
             await self._apply_context_compaction_async(messages, _HE2)
+            if self.context_manager:
+                messages = await asyncio.to_thread(
+                    self._apply_context_to_native_messages, messages, tools,
+                )
 
             reflection_count = 0
             start_time = time.time()
