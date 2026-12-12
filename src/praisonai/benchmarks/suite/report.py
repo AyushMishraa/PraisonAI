@@ -178,6 +178,20 @@ def render(res: dict) -> str:
     return "\n".join(L)
 
 
+def _metric(fw: dict, key: str):
+    """A metric from a results file; tool-task rows fall back to where files before they existed kept them."""
+    ms = fw.get("metrics") or {}
+    if ms.get(key) is not None:
+        return ms[key]
+    if key == "x_token_overhead_tool_tokens":
+        v = ((((ms.get("m15_token_overhead_tokens") or {}).get("detail") or {}).get("tool")) or {}).get("overhead_tokens")
+    elif key == "x_api_calls_per_tool_task":
+        v = (((ms.get("m16_api_calls_per_task") or {}).get("observed")) or {}).get("tool")
+    else:
+        return None
+    return {"value": v} if v is not None else None
+
+
 def _num(m):
     if not m:
         return None
@@ -434,7 +448,7 @@ def health(b: dict, c: dict) -> list[tuple[str, str, str, str]]:
             if vc.get(lvl) is None:
                 out.append(("14", f"Throughput at concurrency {lvl}: no longer measured", "measured", "missing"))
     for key, num, name, *_ in COMPARED:
-        mb, mc = (b.get("metrics") or {}).get(key), (c.get("metrics") or {}).get(key)
+        mb, mc = _metric(b, key), _metric(c, key)
         if mb and mb.get("value") is not None and (not mc or mc.get("value") is None):
             out.append((str(num), f"{name}: no longer measured", "measured",
                         ((mc or {}).get("status") or "missing")[:40]))
@@ -497,7 +511,7 @@ def compare(old: dict, new: dict, threshold: float, base_id=None, cand_id=None, 
                             rows.append((key, num, f"{name} @ {lvl}", unit, lower, determ,
                                          float(vb[lvl]), float(vc[lvl]), lvl))
                 continue
-            rows.append((key, num, name, unit, lower, determ, _num(b["metrics"].get(key)), _num(c["metrics"].get(key)),
+            rows.append((key, num, name, unit, lower, determ, _num(_metric(b, key)), _num(_metric(c, key)),
                          None))
         for key, num, name, unit, lower, determ, x, y, level in rows:
             if x is None or y is None:

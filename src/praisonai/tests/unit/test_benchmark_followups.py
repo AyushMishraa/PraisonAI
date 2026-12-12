@@ -87,3 +87,25 @@ def test_node_worker_exits_non_zero_on_error(tmp_path):
                         "--base-url", "http://127.0.0.1:9/v1", "--out", str(tmp_path / "o.json")],
                        capture_output=True, timeout=60)
     assert r.returncode == 1
+
+
+def test_truncated_worker_output_is_an_error_result(tmp_path):
+    bench = _load("bench")
+    out = tmp_path / "w.json"
+    code = f"open({str(out)!r}, 'w').write('{{\"status\": \"o'); raise SystemExit(1)"
+    res = bench.run_worker([sys.executable, "-c", code], env=None, timeout=30, cwd=tmp_path, out=out)
+    assert res["status"] == "error"
+    assert "unreadable output" in res["error"]
+    assert not out.exists()
+
+
+def test_tool_rows_fall_back_to_older_results_files():
+    report = _load("report")
+    old = {"metrics": {"m15_token_overhead_tokens": {"value": 114, "detail": {"tool": {"overhead_tokens": 400}}},
+                       "m16_api_calls_per_task": {"value": 1.0, "observed": {"tool": 2.0}}}, "workloads": {}}
+    new = _fw(tool_tokens=500, tool_calls=2.0)
+    new["metrics"].update({"m15_token_overhead_tokens": {"value": 114}, "m16_api_calls_per_task": {"value": 1.0}})
+    text, flagged = report.compare({"meta": {}, "frameworks": {"a": old}}, {"meta": {}, "frameworks": {"a": new}},
+                                   threshold=10.0)
+    assert flagged
+    assert "| Framework token overhead, tool task | 400 | 500 |" in text

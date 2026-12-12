@@ -110,9 +110,13 @@ def run_worker(cmd, *, env, timeout, cwd, out: Path, who: str = "worker") -> dic
     if not out.exists():
         return {"status": "error", "error": f"{who} exited {r.returncode} without output",
                 "stderr": (r.stderr or "")[-1500:]}
-    res = json.loads(out.read_text())
+    try:
+        res = json.loads(out.read_text())
+    except (OSError, ValueError) as e:  # e.g. a crash while writing
+        return {"status": "error", "error": f"{who} exited {r.returncode} with unreadable output: {e}"[:500]}
+    finally:
+        out.unlink(missing_ok=True)
     res["process_wall_s"] = wall
-    out.unlink()
     return res
 
 

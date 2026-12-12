@@ -108,6 +108,8 @@ def rust_target(spec, work: Path, cfg, tools_py, Mock, log, REPO: Path, HERE: Pa
                      else {"status": "error", "error": f"exited {r.returncode} without output: {r.stderr[-500:]}"})
             except subprocess.TimeoutExpired as e:
                 d = {"status": "error", "error": f"timed out after {e.timeout:.0f} s"}
+            except (OSError, ValueError) as e:  # e.g. a crash while writing
+                d = {"status": "error", "error": f"unreadable output: {e}"[:500]}
             out.unlink(missing_ok=True)
             res["workloads"].setdefault(workload, []).append(d)
             return d
