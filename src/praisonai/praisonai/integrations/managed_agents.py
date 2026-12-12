@@ -1101,8 +1101,7 @@ def ManagedAgent(
     - For local loops: LocalAgent(config=LocalAgentConfig(model="gpt-4o-mini"), ...)
     
     Legacy behavior (deprecated):
-    - provider="anthropic" → AnthropicManagedAgent(provider="anthropic", ...)
-    - Other registered hosted providers → HostedAgent(provider=..., ...)
+    - provider="anthropic" → HostedAgent(provider="anthropic", ...)
     - provider in {"openai","gemini","ollama","local"} → LocalAgent(...)
       (DeprecationWarning: "use LocalAgent directly; put LLM name in model=")
     - provider in {"e2b","modal","flyio","daytona","docker","tenki"} → emits a
@@ -1124,12 +1123,9 @@ def ManagedAgent(
         else:
             provider = "local"
 
-    # Preserve the legacy concrete type while resolving the backend through the registry.
+    # Hosted runtime provider
     if provider == "anthropic":
-        from .backend_registry import get_backend_registry
-
-        backend_cls = get_backend_registry().resolve(provider)
-        return backend_cls(provider=provider, **kwargs)
+        return AnthropicManagedAgent(provider=provider, **kwargs)
     
     # Compute provider names - maintain backward compatibility by passing to LocalManagedAgent
     elif provider in {"e2b", "modal", "flyio", "daytona", "docker", "tenki"}:
@@ -1155,18 +1151,8 @@ def ManagedAgent(
         from .managed_local import LocalManagedAgent
         return LocalManagedAgent(provider=provider, **kwargs)
     
+    # Unknown provider
     else:
-        from .backend_registry import get_backend_registry
-        from .hosted_agent import HostedAgent
-
-        if get_backend_registry().has(provider):
-            warnings.warn(
-                "ManagedAgent is deprecated for hosted runtimes; use HostedAgent instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            return HostedAgent(provider=provider, **kwargs)
-
         raise ValueError(
             f"Unknown provider '{provider}'. "
             f"Supported: 'anthropic' for hosted runtime, "

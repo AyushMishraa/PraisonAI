@@ -460,10 +460,8 @@ class AssetFeedReranker:
 
 
 def register_default_rerankers():
-    """Register built-in rerankers and discover installed reranker plugins."""
+    """Register all default rerankers with the registry."""
     from praisonaiagents.knowledge.rerankers import get_reranker_registry
-
-    from . import _register_plugin_adapters
     
     registry = get_reranker_registry()
 
@@ -489,9 +487,6 @@ def register_default_rerankers():
     if "assetfeed" not in existing:
         registry.register("assetfeed", AssetFeedReranker)
 
-    _register_plugin_adapters(
-        "praisonai.rerankers", registry.register, registry.list_rerankers()
-    )
     logger.debug("Registered default rerankers")
 
 

@@ -11,8 +11,6 @@ import logging
 import os
 from typing import Dict, Any, List, Optional
 
-from praisonaiagents.approval import add_approval_requirement, get_risk_level
-
 logger = logging.getLogger(__name__)
 
 # Lazy-loaded kanban store instance 
@@ -450,12 +448,6 @@ KANBAN_TOOLS = [
     kanban_heartbeat,
 ]
 
-for _mutating_tool in (
-    kanban_create, kanban_complete, kanban_block, kanban_comment, kanban_link,
-    kanban_heartbeat,
-):
-    add_approval_requirement(_mutating_tool.__name__)
-
 
 def get_kanban_tools() -> List[callable]:
     """
@@ -489,9 +481,6 @@ def create_kanban_agent_tools(board: str = "default") -> List[callable]:
             return tool_func(*args, **kwargs)
         wrapper.__name__ = f"{tool_func.__name__}_{board_name}"
         wrapper.__doc__ = tool_func.__doc__
-        risk = get_risk_level(tool_func.__name__)
-        if risk is not None:
-            add_approval_requirement(wrapper.__name__, risk)
         return wrapper
     
     board_tools = []

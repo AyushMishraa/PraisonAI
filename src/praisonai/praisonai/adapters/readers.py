@@ -379,10 +379,8 @@ class AutoReader:
 
 
 def register_default_readers():
-    """Register built-in readers and discover installed reader plugins."""
+    """Register all default readers with the registry."""
     from praisonaiagents.knowledge.readers import get_reader_registry
-
-    from . import _register_plugin_adapters
     
     registry = get_reader_registry()
 
@@ -414,10 +412,6 @@ def register_default_readers():
     # Register auto reader
     _register("auto", AutoReader)
 
-    _register_plugin_adapters(
-        "praisonai.readers", registry.register, registry.list_readers(),
-        extensions=set(registry.list_extensions()),
-    )
     logger.debug("Registered default readers")
 
 
