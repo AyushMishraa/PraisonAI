@@ -66,7 +66,7 @@ def _cell(fw: dict, key: str, unit: str) -> str:
         st = m.get("status") or "–"
         return "n/a" if st.startswith("n/a") else st[:40]
     text = _fmt(m["value"], unit)
-    if "estimate" in json.dumps(m.get("detail", "")):
+    if "estimate" in json.dumps([m.get("detail", ""), m.get("method", "")]):
         text += " (est.)"  # e.g. chars/4 when the tiktoken encoding is unavailable
     if m.get("note_local"):
         text += " †"

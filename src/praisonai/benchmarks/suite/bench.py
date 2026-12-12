@@ -1066,12 +1066,16 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
             "cpu_s_per_task": statistics.median(r["cpu_s_per_task"] for r in runs),
             "cpu_util_pct_of_one_core": statistics.median(r["cpu_util_pct_of_one_core"] for r in runs),
             "requests_per_task": statistics.median(r["requests_per_task"] for r in runs),
+            # None when no measured task succeeded (not 0, which would read as an improvement)
             "requests_per_successful_task": statistics.median(
-                [r["requests_per_successful_task"] for r in runs if r["requests_per_successful_task"]] or [0]),
+                [r["requests_per_successful_task"] for r in runs if r["requests_per_successful_task"]] or [None]),
             "success_rate": sum(r["success"] for r in runs) / max(1, sum(r["tasks"] for r in runs)),
             "peak_rss_mib": max((r.get("peak_rss_kernel_mib") or 0) for r in runs),
             "peak_rss_sampled_incl_children_mib": max(r["peak_rss_sampled_mib"] for r in runs),
-            # median per field over all rounds, like the compare samples
+            # same per-round choice as the compare samples: USS, else RSS
+            "runtime_memory_mib": statistics.median(
+                r["memory_after_warmup"].get("uss_mib", r["memory_after_warmup"].get("rss_mib")) for r in runs),
+            # median per field over all rounds
             "memory_after_warmup": {k: statistics.median(r["memory_after_warmup"][k] for r in runs
                                                          if r["memory_after_warmup"].get(k) is not None)
                                     for k in ("uss_mib", "rss_mib", "pss_mib")
@@ -1094,8 +1098,9 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
           utilisation_pct_of_one_core=s["cpu_util_pct_of_one_core"],
           tool=per.get("tool", {}).get("cpu_s_per_task"))
         mem = s["memory_after_warmup"]
-        M("m04_runtime_memory_mib", mem.get("uss_mib", mem.get("rss_mib")), unit="MiB",
-          metric="USS" if "uss_mib" in mem else "RSS", rss_mib=mem.get("rss_mib"), pss_mib=mem.get("pss_mib"),
+        all_uss = all("uss_mib" in r["memory_after_warmup"] for r in _ok_runs(t, "single"))
+        M("m04_runtime_memory_mib", s["runtime_memory_mib"], unit="MiB",
+          metric="USS" if all_uss else "USS where available, else RSS", rss_mib=mem.get("rss_mib"), pss_mib=mem.get("pss_mib"),
           detail="steady state after warm-up of the single-task workload; includes child processes")
         M("m12_peak_memory_mib", max(max(v.get("peak_rss_mib") or 0, v.get("peak_rss_sampled_incl_children_mib") or 0)
                                      for v in per.values() if isinstance(v, dict)),
@@ -1107,13 +1112,13 @@ def derive_runtime_metrics(t: PythonTarget, ref: PythonTarget | None, counter) -
           observed={k: v.get("requests_per_successful_task") for k, v in per.items()},
           success_rate={k: v.get("success_rate") for k, v in per.items()},
           retries="the mock never fails, so retries are 0 by construction; the live suite records them")
-        if "requests_per_successful_task" in per.get("tool", {}):
-            M("x_api_calls_per_tool_task", per["tool"]["requests_per_successful_task"],
-              unit="requests per successful tool task", expected=2)
     else:
         for k in ("m10_execution_overhead_ms", "m11_cpu_seconds_per_task", "m04_runtime_memory_mib",
                   "m12_peak_memory_mib", "m16_api_calls_per_task"):
             M(k, None, status=per.get("single", {}).get("status"))
+    if per.get("tool", {}).get("requests_per_successful_task") is not None:
+        M("x_api_calls_per_tool_task", per["tool"]["requests_per_successful_task"],
+          unit="requests per successful tool task", expected=2)
 
     # 13. Memory growth
     soak = _ok_runs(t, "soak")
