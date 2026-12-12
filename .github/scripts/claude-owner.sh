@@ -17,7 +17,7 @@ skip_automatic_run() {
 }
 
 daily_usage() {
-  local event="$1" today="$2" limit="$3" ids id started count=0 remaining filter
+  local event="$1" today="$2" limit="$3" ids id status started count=0 remaining filter
   local url="repos/$repo/actions/workflows/claude.yml/runs?event=$event&created=%3E%3D${today}T00:00:00Z&per_page=100"
   filter=".workflow_runs[] | select((.id | tostring) != \"${GITHUB_RUN_ID:-0}\" and .event == \"$event\" and .conclusion != \"skipped\")"
   if [[ "$event" == issues ]]; then
@@ -27,14 +27,21 @@ daily_usage() {
 
   # A green workflow can skip Claude entirely. Filter out forks and check
   # actual step execution only while these runs could still exhaust the cap.
-  ids=$(gh api --paginate "$url" --jq "$filter | select(.head_repository.full_name == \"$repo\") | .id" | sort -u) || return 1
+  ids=$(gh api --paginate "$url" --jq "$filter | select(.head_repository.full_name == \"$repo\") | [.id, .status] | @tsv" |
+    sort -u -k1,1) || return 1
   remaining=$(grep -c . <<< "$ids" || true)
-  while read -r id; do
+  while read -r id status; do
     (( count + remaining >= limit )) || break
-    started=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
-      .jobs[] | select(.name == "prepare") | .steps[]?
-      | select(.name == "Run Claude" and .started_at != null and .conclusion != "skipped")
-      | .name') || return 1
+    # Order simultaneous requests by run ID. Earlier live runs reserve a
+    # slot during setup. On completion only actual launches still count.
+    if [[ "$status" == queued || "$status" == in_progress ]] && (( id < GITHUB_RUN_ID )); then
+      started=reserved
+    else
+      started=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
+        .jobs[] | select(.name == "prepare") | .steps[]?
+        | select(.name == "Run Claude" and .started_at != null and .conclusion != "skipped")
+        | .name') || return 1
+    fi
     # Count each run at most once, including attempts cancelled after launch.
     if [[ -n "$started" ]]; then
       count=$((count + 1))

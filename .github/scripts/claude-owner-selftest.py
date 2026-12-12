@@ -460,6 +460,21 @@ class OwnerClaudeTest(unittest.TestCase):
         result = self.run_handler("review-pr", "prepare", CLAUDE_MAX_DAILY_PR_REVIEWS="2", **env)
         self.assertIn("::notice::Daily automatic Claude limit reached (2/2", result.stdout)
 
+    def test_review_last_slot_is_reserved_until_setup_finishes(self):
+        run = {"id": 41, "event": "pull_request", "status": "in_progress",
+               "head_repository": {"full_name": "MervinPraison/PraisonAI"}}
+        env = dict(GITHUB_EVENT_NAME="pull_request", CLAUDE_MAX_DAILY_PR_REVIEWS="1",
+                   GH_STEPS=json.dumps({41: [], 43: []}))
+
+        def check(**changes):
+            history = json.dumps({"workflow_runs": [{**run, **changes}]})
+            return self.run_handler("review-pr", "prepare", GH_RUNS=history, **env).stdout
+
+        self.assertIn("limit reached", check())
+        self.assertIn("limit reached", check(status="queued"))
+        self.assertNotIn("limit reached", check(id=43))
+        self.assertNotIn("limit reached", check(status="completed", conclusion="failure"))
+
     def test_review_quota_default_and_lookup_failure(self):
         self.assertIn("vars.CLAUDE_MAX_DAILY_PR_REVIEWS || '50'", WORKFLOW.read_text())
         ids = [str(3000 + i) for i in range(50)]
