@@ -473,7 +473,9 @@ class OwnerClaudeTest(unittest.TestCase):
         self.assertIn("limit reached", check())
         self.assertIn("limit reached", check(status="queued"))
         self.assertNotIn("limit reached", check(id=43))
-        self.assertNotIn("limit reached", check(status="completed", conclusion="failure"))
+        env["GITHUB_RUN_ATTEMPT"] = "2"
+        self.assertIn("limit reached", check(id=43))
+        self.assertNotIn("limit reached", check(id=43, status="completed", conclusion="failure"))
 
     def test_review_quota_default_and_lookup_failure(self):
         self.assertIn("vars.CLAUDE_MAX_DAILY_PR_REVIEWS || '50'", WORKFLOW.read_text())

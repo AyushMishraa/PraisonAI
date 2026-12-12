@@ -34,7 +34,9 @@ daily_usage() {
     (( count + remaining >= limit )) || break
     # Order simultaneous requests by run ID. Earlier live runs reserve a
     # slot during setup. On completion only actual launches still count.
-    if [[ "$status" == queued || "$status" == in_progress ]] && (( id < GITHUB_RUN_ID )); then
+    # A rerun keeps its old ID, so it must also respect newer reservations.
+    if [[ "$status" == queued || "$status" == in_progress ]] &&
+        (( id < GITHUB_RUN_ID || ${GITHUB_RUN_ATTEMPT:-1} > 1 )); then
       started=reserved
     else
       started=$(gh api --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" --jq '
