@@ -101,10 +101,16 @@ def rust_target(spec, work: Path, cfg, tools_py, Mock, log, REPO: Path, HERE: Pa
             cmd = [exe, "--workload", workload, "--base-url", mock.base_url, "--out", out]
             for k, v in params.items():
                 cmd += ["--param", f"{k}={v}"]
-            r = _run(cmd, check=False, env=dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1"))
-            if not out.exists():
-                return {"status": "error", "error": r.stderr[-500:]}
-            d = json.loads(out.read_text())
+            out.unlink(missing_ok=True)  # never read the previous round's file after a failed round
+            try:
+                r = _run(cmd, check=False, env=dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1"))
+                d = (json.loads(out.read_text()) if out.exists()
+                     else {"status": "error", "error": f"exited {r.returncode} without output: {r.stderr[-500:]}"})
+            except subprocess.TimeoutExpired as e:
+                d = {"status": "error", "error": f"timed out after {e.timeout:.0f} s"}
+            except (OSError, ValueError) as e:  # e.g. a crash while writing
+                d = {"status": "error", "error": f"unreadable output: {e}"[:500]}
+            out.unlink(missing_ok=True)
             res["workloads"].setdefault(workload, []).append(d)
             return d
         cold = _pyperf(tools_py, "rust-cold", [exe, "--workload", "cold", "--base-url", mock.base_url, "--out", os.devnull],
@@ -132,8 +138,9 @@ def rust_target(spec, work: Path, cfg, tools_py, Mock, log, REPO: Path, HERE: Pa
             if cpus:
                 M["m11_cpu_seconds_per_task"] = {"value": statistics.median(cpus), "unit": "CPU s per task",
                                                  "note": "/proc clock ticks (10 ms) over many tasks; Linux only"}
-            M["m04_runtime_memory_mib"] = {"value": s["memory_after_warmup"].get("rss_mib"), "unit": "MiB",
-                                           "metric": "RSS (USS not collected for Rust yet)"}
+            rss = [x["memory_after_warmup"]["rss_mib"] for x in ok if (x.get("memory_after_warmup") or {}).get("rss_mib")]
+            M["m04_runtime_memory_mib"] = {"value": statistics.median(rss) if rss else None, "unit": "MiB",
+                                           "metric": "RSS (USS not collected for Rust yet)", "rounds": len(rss)}
             M["m12_peak_memory_mib"] = {"value": max((x.get("peak_rss_kernel_mib") or 0) for x in ok), "unit": "MiB"}
             M["m16_api_calls_per_task"] = {"value": s["requests_per_task"], "unit": "requests per task"}
         hist = w("history", {"turns": cfg["history_turns"], "bucket": max(10, cfg["history_turns"] // 5)})

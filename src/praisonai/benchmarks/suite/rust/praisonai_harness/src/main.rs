@@ -127,8 +127,9 @@ async fn main() {
             let w0 = Instant::now();
             let (mut lat, mut ok) = (vec![], 0);
             for _ in 0..n {
-                // fresh conversation per task: rebuild memory-free agent cheaply by clearing via new agent
+                // independent task, like the Python adapters' clear_history() inside the timed task
                 let t = Instant::now();
+                agent.clear_memory().await.ok();
                 let r = agent.chat(PROMPT).await;
                 if r.map(|s| s.contains("Hello world")).unwrap_or(false) {
                     ok += 1;
@@ -146,7 +147,7 @@ async fn main() {
             out["cpu_util_pct_of_one_core"] = json!(cpu.map(|c| 100.0 * c / wall));
             out["memory_after_warmup"] = json!({"rss_mib": rss_warm});
             out["peak_rss_kernel_mib"] = json!(proc_status("VmHWM:"));
-            out["note"] = json!("Rust Agent keeps a capped history window; the same agent is reused");
+            out["note"] = json!("the same agent is reused; memory is cleared before each task");
         }
         "history" => {
             let (turns, bucket) = (p("turns", 200), p("bucket", 40));
