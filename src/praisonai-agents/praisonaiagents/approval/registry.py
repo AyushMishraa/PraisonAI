@@ -239,7 +239,7 @@ class ApprovalRegistry:
         else:
             self._global_backend = None
 
-    def has_backend(self, agent_name: Optional[str] = None) -> bool:
+    def _has_backend(self, agent_name: Optional[str] = None) -> bool:
         """True when a backend is configured for *agent_name* or globally.
 
         ``False`` means :meth:`get_backend` would fall back to a console prompt.
@@ -256,13 +256,15 @@ class ApprovalRegistry:
         Only applies when the caller says no terminal is attached and no backend
         is configured; every standing grant has already been checked by then.
         """
-        if interactive or self.has_backend(agent_name):
+        if interactive or self._has_backend(agent_name):
             return None
+        # YAML grants never cover a critical target, so only offer it otherwise.
+        yaml_hint = "" if self.get_risk_level(tool_name, agent_name) == "critical" else ", approve it in YAML"
         logger.warning(
             "Approval for %s (agent %s) needs a person, but no approval backend is "
             "set and there is no terminal, so it is denied. To allow it, set "
-            "PRAISONAI_AUTO_APPROVE=true, approve it in YAML, or configure an "
-            "approval backend.", tool_name, agent_name,
+            "PRAISONAI_AUTO_APPROVE=true%s, or configure an approval backend.",
+            tool_name, agent_name, yaml_hint,
         )
         return ApprovalDecision(approved=False, reason="No approval backend and no terminal")
 

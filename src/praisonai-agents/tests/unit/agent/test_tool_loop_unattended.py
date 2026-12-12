@@ -17,6 +17,8 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("PRAISONAI_AUTO_APPROVE", raising=False)
     get_approval_registry().clear_approved()
+    yield
+    get_approval_registry().clear_approved()
 
 
 @pytest.fixture
@@ -51,6 +53,7 @@ def test_non_interactive_loop_verdict_denies_without_prompting(agent, monkeypatc
         assert agent._doom_loop_approved("get_weather", {"city": "Paris"}, _critical_verdict()) is False
     assert not console.is_set()
     assert "PRAISONAI_AUTO_APPROVE" in caplog.text
+    assert "YAML" not in caplog.text  # YAML can't cover the critical loop target
 
 
 @pytest.mark.asyncio
@@ -106,7 +109,6 @@ def test_configured_backend_is_still_asked(agent, monkeypatch):
     registry = get_approval_registry()
     registry.set_backend(AutoApproveBackend(), agent_name="loop-test")
     try:
-        assert registry.has_backend("loop-test")
         assert agent._doom_loop_approved("get_weather", {"city": "Paris"}, _critical_verdict()) is True
     finally:
         registry.remove_backend(agent_name="loop-test")
