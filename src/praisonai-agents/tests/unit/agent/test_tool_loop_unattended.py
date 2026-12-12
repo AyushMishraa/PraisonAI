@@ -130,7 +130,9 @@ async def test_autonomy_iterations_keep_the_loop_window(monkeypatch):
     agent = Agent(name="loop-test", instructions="x", model="gpt-4o-mini", output="silent", autonomy=True)
     history, config = agent._ensure_loop_detector()
     loop_detection.record_tool_call(history, "get_weather", {"city": "Paris"}, config)
+    agent.chat_history.append({"role": "user", "content": "earlier"})
     replies = iter(["Working...", "Working...", "<promise>DONE</promise>"])
     monkeypatch.setattr(agent, "achat", AsyncMock(side_effect=lambda *a, **k: next(replies)))
     await agent.run_autonomous_async("x", max_iterations=3, completion_promise="DONE", clear_context=True)
-    assert len(agent._loop_detector_history) == 1
+    assert {"role": "user", "content": "earlier"} not in agent.chat_history  # history was cleared
+    assert len(agent._loop_detector_history) == 1  # loop window was kept
