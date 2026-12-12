@@ -2912,6 +2912,9 @@ class ToolExecutionMixin:
                     )
 
             registry = get_approval_registry()
+            unattended = self._doom_loop_unattended_decision(registry, DOOM_LOOP_TARGET)
+            if unattended is not None:
+                return unattended
             request_args = {
                 "tool": function_name,
                 "detector": verdict.get("detector"),
@@ -2974,6 +2977,9 @@ class ToolExecutionMixin:
                     )
 
             registry = get_approval_registry()
+            unattended = self._doom_loop_unattended_decision(registry, DOOM_LOOP_TARGET)
+            if unattended is not None:
+                return unattended
             request_args = {
                 "tool": function_name,
                 "detector": verdict.get("detector"),
@@ -2996,6 +3002,23 @@ class ToolExecutionMixin:
                 function_name, e,
             )
             return False
+
+    def _doom_loop_unattended_decision(self, registry, target):
+        """Decide a loop verdict without a prompt when nobody can answer one.
+
+        With no approval backend configured, the registry falls back to a
+        console prompt, which blocks forever on an open non-terminal stdin
+        (pipes, services, CI). In that case only the standing env/YAML grants
+        decide; anything else is the documented non-interactive deny.
+        Returns ``None`` when a prompt may be shown.
+        """
+        name = getattr(self, "name", None)
+        if registry._global_backend is not None or (name and name in registry._agent_backends):
+            return None
+        interactive = getattr(self, "_is_interactive_session", None)
+        if interactive is None or interactive():
+            return None
+        return bool(registry.is_env_auto_approve() or registry.is_yaml_approved(target))
 
     @staticmethod
     def _doom_loop_args_fingerprint(function_name, arguments) -> str:
