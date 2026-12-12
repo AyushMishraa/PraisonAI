@@ -2933,6 +2933,7 @@ class ToolExecutionMixin:
                 request_args,
                 force=True,
                 scope_id=getattr(self, "_approval_scope_id", None),
+                interactive=self._doom_loop_interactive(),
             )
             return bool(getattr(decision, "approved", False))
         except Exception as e:  # noqa: BLE001 — fail closed to the block path
@@ -2988,6 +2989,7 @@ class ToolExecutionMixin:
                 request_args,
                 force=True,
                 scope_id=getattr(self, "_approval_scope_id", None),
+                interactive=self._doom_loop_interactive(),
             )
             return bool(getattr(decision, "approved", False))
         except Exception as e:  # noqa: BLE001 — fail closed to the block path
@@ -2996,6 +2998,15 @@ class ToolExecutionMixin:
                 function_name, e,
             )
             return False
+
+    def _doom_loop_interactive(self) -> bool:
+        """Whether a person at a terminal can answer a loop prompt.
+
+        Without one, the registry denies instead of a console prompt that would
+        block forever on a non-terminal stdin (pipes, services, CI).
+        """
+        interactive = getattr(self, "_is_interactive_session", None)
+        return True if interactive is None else bool(interactive())
 
     @staticmethod
     def _doom_loop_args_fingerprint(function_name, arguments) -> str:

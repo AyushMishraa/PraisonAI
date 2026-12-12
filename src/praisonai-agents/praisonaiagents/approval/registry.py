@@ -239,12 +239,38 @@ class ApprovalRegistry:
         else:
             self._global_backend = None
 
-    def get_backend(self, agent_name: Optional[str] = None) -> object:
-        """Resolve the backend for *agent_name* (falls back to global, then console)."""
+    def _configured_backend(self, agent_name: Optional[str] = None) -> Optional[object]:
+        """The backend set for *agent_name* or globally; ``None`` means console fallback."""
         if agent_name and agent_name in self._agent_backends:
             return self._agent_backends[agent_name]
-        if self._global_backend is not None:
-            return self._global_backend
+        return self._global_backend
+
+    def _unattended_denial(
+        self, interactive: bool, agent_name: Optional[str], tool_name: str
+    ) -> Optional[ApprovalDecision]:
+        """Deny instead of a console prompt that nobody can answer.
+
+        Only applies when the caller says no terminal is attached and no backend
+        is configured; every standing grant has already been checked by then.
+        """
+        if interactive or self._configured_backend(agent_name) is not None:
+            return None
+        # YAML grants never cover a critical target, so only offer it otherwise.
+        yaml_hint = "" if self.get_risk_level(tool_name, agent_name) == "critical" else ", approve it in YAML"
+        logger.warning(
+            "Approval for %s (agent %s) needs a person, but no approval backend is "
+            "set and there is no terminal, so it is denied. To allow it, configure an "
+            "approval backend%s, or set PRAISONAI_AUTO_APPROVE=true (which approves "
+            "every gated tool).",
+            tool_name, agent_name, yaml_hint,
+        )
+        return ApprovalDecision(approved=False, reason="No approval backend and no terminal")
+
+    def get_backend(self, agent_name: Optional[str] = None) -> object:
+        """Resolve the backend for *agent_name* (falls back to global, then console)."""
+        backend = self._configured_backend(agent_name)
+        if backend is not None:
+            return backend
         # Lazy import to avoid circular / heavy import at module level
         from .backends import ConsoleBackend
         return ConsoleBackend()
@@ -689,6 +715,7 @@ class ApprovalRegistry:
         scope_id: Optional[str] = None,
         liveness: Optional[Callable[[], bool]] = None,
         risk_level: Optional[str] = None,
+        interactive: bool = True,
     ) -> ApprovalDecision:
         """Synchronous approval — used by ``Agent._execute_tool_impl``.
 
@@ -708,6 +735,10 @@ class ApprovalRegistry:
         one agent can't silently unlock the tool for a distinct same-named
         agent. ``agent_name`` is still used for name-keyed lookups (per-agent
         backend, risk level, ``ask`` rules, durable ``always`` persistence).
+
+        ``interactive=False`` tells the registry no terminal is attached: when
+        no backend is configured, the call is denied after the standing grants
+        are checked, instead of waiting on a console prompt.
         """
         auto_scope = auto_approve_scope or agent_name
         # Fast-path: not required (checks both global and this agent's scope)
@@ -737,6 +768,10 @@ class ApprovalRegistry:
         if self.is_yaml_approved(tool_name):
             self.mark_approved(tool_name, arguments, agent_name, scope_id)
             return ApprovalDecision(approved=True, reason="Auto-approved (yaml)", approver="yaml")
+
+        unattended = self._unattended_denial(interactive, agent_name, tool_name)
+        if unattended is not None:
+            return unattended
 
         # Delegate to backend
         backend = self.get_backend(agent_name)
@@ -794,12 +829,13 @@ class ApprovalRegistry:
         scope_id: Optional[str] = None,
         liveness: Optional[Callable[[], bool]] = None,
         risk_level: Optional[str] = None,
+        interactive: bool = True,
     ) -> ApprovalDecision:
         """Asynchronous approval — used by async tool execution path.
 
         See :meth:`approve_sync` for the ``force``, ``auto_approve_scope`` and
         ``scope_id`` semantics (per-call gate, no shared-state mutation,
-        per-instance session-grant keying).
+        per-instance session-grant keying), and for ``interactive``.
         """
         auto_scope = auto_approve_scope or agent_name
         # Fast-path: not required (checks both global and this agent's scope)
@@ -826,6 +862,10 @@ class ApprovalRegistry:
         if self.is_yaml_approved(tool_name):
             self.mark_approved(tool_name, arguments, agent_name, scope_id)
             return ApprovalDecision(approved=True, reason="Auto-approved (yaml)", approver="yaml")
+
+        unattended = self._unattended_denial(interactive, agent_name, tool_name)
+        if unattended is not None:
+            return unattended
 
         backend = self.get_backend(agent_name)
         request = ApprovalRequest(
