@@ -520,7 +520,7 @@ def _get_default_mutator() -> BasicSkillMutator:
     return _default_mutator
 
 
-@tool
+@tool(approval=True)
 def skill_manage(
     action: str,
     name: str,

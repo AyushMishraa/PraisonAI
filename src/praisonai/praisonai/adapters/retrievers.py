@@ -591,8 +591,10 @@ class HybridRetriever:
 
 
 def register_default_retrievers():
-    """Register all default retrievers with the registry."""
+    """Register built-in retrievers and discover installed retriever plugins."""
     from praisonaiagents.knowledge.retrieval import get_retriever_registry
+
+    from . import _register_plugin_adapters
     
     registry = get_retriever_registry()
 
@@ -611,6 +613,9 @@ def register_default_retrievers():
         if name not in existing:
             registry.register(name, factory)
 
+    _register_plugin_adapters(
+        "praisonai.retrievers", registry.register, registry.list_retrievers()
+    )
     logger.debug("Registered default retrievers")
 
 

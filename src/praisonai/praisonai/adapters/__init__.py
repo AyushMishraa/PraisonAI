@@ -7,19 +7,52 @@ This module provides concrete implementations of:
 - Retriever implementations
 - Reranker implementations
 - CLI protocol adapters (C8.5: ServeHandlerAdapter, template store helper)
+
+Installed packages can publish adapter factories under ``praisonai.readers``,
+``praisonai.retrievers``, ``praisonai.rerankers`` or ``praisonai.vector_stores``.
+Setup registers each factory under its entry-point name. Reader factories can
+advertise file extensions with a ``supported_extensions`` attribute.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
 from typing import Any, Optional
 
 _REGISTRATION_LOCK = threading.Lock()
 _defaults_registered = False
+logger = logging.getLogger(__name__)
+
+
+def _register_plugin_adapters(group, register, existing, *, extensions=None):
+    """Discover installed factories without replacing registered adapters."""
+    from importlib.metadata import entry_points
+
+    names = set(existing)
+    for entry in entry_points(group=group):
+        if entry.name in names:
+            continue
+        try:
+            factory = entry.load()
+            if not callable(factory):
+                raise TypeError("adapter entry point must be callable")
+            if extensions is None:
+                register(entry.name, factory)
+            else:
+                supported = {
+                    ext.lower().lstrip(".")
+                    for ext in (getattr(factory, "supported_extensions", None) or ())
+                }
+                register(entry.name, factory, sorted(supported - extensions))
+                extensions.update(supported)
+            names.add(entry.name)
+        except Exception as exc:
+            logger.warning("Could not register %s plugin %r: %s", group, entry.name, exc)
 
 
 def register_default_adapters() -> None:
-    """Wire the wrapper's default readers, retrievers, and rerankers into the
+    """Wire built-in and installed readers, retrievers, and rerankers into the
     core-SDK registries — the single explicit entry point.
 
     The adapter modules deliberately do NOT auto-register on import (that would

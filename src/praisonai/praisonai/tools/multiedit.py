@@ -11,8 +11,11 @@ import os
 from typing import Any, Dict, List, Optional
 
 from praisonai.code.utils.file_utils import atomic_write as _atomic_write
-from praisonai.code.utils.file_utils import is_path_within_directory
+from praisonaiagents.approval import add_approval_requirement
+from praisonaiagents.tools.path_safety import resolve_inside
 
+
+add_approval_requirement("multiedit")
 
 
 @contextlib.contextmanager
@@ -45,15 +48,13 @@ def _resolve_safe_path(filepath: str, workspace_root: Optional[str] = None) -> O
     """Resolve filepath within workspace; return None if outside boundary."""
     if ".." in filepath.replace("\\", "/"):
         return None
-    cwd = os.path.realpath(os.getcwd())
-    root = os.path.realpath(workspace_root or cwd)
     # workspace_root is visible to the model, so it may narrow the cwd, never widen it.
-    if not is_path_within_directory(root, cwd):
+    cwd = os.getcwd()
+    try:
+        root = resolve_inside(cwd, workspace_root or cwd)
+        return resolve_inside(root, filepath)
+    except ValueError:
         return None
-    abs_path = os.path.realpath(os.path.join(root, filepath) if not os.path.isabs(filepath) else filepath)
-    if not is_path_within_directory(abs_path, root):
-        return None
-    return abs_path
 
 
 def multiedit(

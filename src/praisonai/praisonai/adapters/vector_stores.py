@@ -382,19 +382,25 @@ class PineconeVectorStore:
 
 
 def register_default_vector_stores():
-    """Register all default vector stores with the registry."""
+    """Register built-in vector stores and discover installed plugins."""
     from praisonaiagents.knowledge.vector_store import get_vector_store_registry
+
+    from . import _register_plugin_adapters
     
     registry = get_vector_store_registry()
+    existing = set(registry.list_stores())
     
     # Register ChromaDB
-    if is_available("chromadb"):
+    if "chroma" not in existing and is_available("chromadb"):
         registry.register("chroma", ChromaVectorStore)
     
     # Register Pinecone
-    if is_available("pinecone"):
+    if "pinecone" not in existing and is_available("pinecone"):
         registry.register("pinecone", PineconeVectorStore)
     
+    _register_plugin_adapters(
+        "praisonai.vector_stores", registry.register, registry.list_stores()
+    )
     logger.debug("Registered default vector stores")
 
 
